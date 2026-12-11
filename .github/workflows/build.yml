@@ -1,0 +1,105 @@
+name: build
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Тесты
+        run: cargo test --target x86_64-pc-windows-msvc
+
+      - name: Сборка
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Артефакт
+        uses: actions/upload-artifact@v4
+        with:
+          name: lanrd-windows-x64
+          path: target/x86_64-pc-windows-msvc/release/lanrd.exe
+          if-no-files-found: error
+
+  macos:
+    name: macOS universal
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Тесты
+        run: cargo test --target aarch64-apple-darwin
+
+      - name: Сборка (Apple Silicon)
+        run: cargo build --release --target aarch64-apple-darwin
+
+      - name: Сборка (Intel)
+        run: cargo build --release --target x86_64-apple-darwin
+
+      - name: Universal binary
+        run: |
+          lipo -create \
+            -output lanrd \
+            target/aarch64-apple-darwin/release/lanrd \
+            target/x86_64-apple-darwin/release/lanrd
+          chmod +x lanrd
+          file lanrd
+
+      - name: Артефакт
+        uses: actions/upload-artifact@v4
+        with:
+          name: lanrd-macos-universal
+          path: lanrd
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Распаковать имена
+        run: |
+          mkdir -p out
+          cp dist/lanrd-windows-x64/lanrd.exe out/lanrd-windows-x64.exe
+          cp dist/lanrd-macos-universal/lanrd out/lanrd-macos-universal
+          chmod +x out/lanrd-macos-universal
+          ls -la out
+
+      - name: Публикация
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/lanrd-windows-x64.exe
+            out/lanrd-macos-universal
+          generate_release_notes: true
